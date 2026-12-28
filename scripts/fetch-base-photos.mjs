@@ -1,0 +1,93 @@
+// Downloads one iNaturalist research-grade photo per demo taxon into
+// public/seed/base/<key>.jpg (the original Pexels base photos were lost;
+// these replace them). Also writes public/seed/base/ATTRIBUTIONS.md with
+// photographer/license/source per photo, from the iNaturalist API metadata.
+// Usage: node scripts/fetch-base-photos.mjs
+import fs from 'node:fs';
+import sharp from 'sharp';
+
+const TAXA = [
+  ['heron', 'Ardea herodias', 'Great Blue Heron'],
+  ['eagle', 'Haliaeetus leucocephalus', 'Bald Eagle'],
+  ['maple', 'Acer macrophyllum', 'Bigleaf Maple'],
+  ['slug', 'Ariolimax columbianus', 'Pacific Banana Slug'],
+  ['fern', 'Polystichum munitum', 'Western Sword Fern'],
+  ['hummingbird', 'Calypte anna', "Anna's Hummingbird"],
+  ['monarch', 'Danaus plexippus', 'Monarch Butterfly'],
+  ['frog', 'Pseudacris regilla', 'Pacific Tree Frog'],
+  ['seal', 'Phoca vitulina', 'Harbor Seal'],
+  ['madrone', 'Arbutus menziesii', 'Pacific Madrone'],
+  ['amanita', 'Amanita muscaria', 'Fly Agaric'],
+  ['woodpecker', 'Dryocopus pileatus', 'Pileated Woodpecker'],
+  ['owl', 'Bubo scandiacus', 'Snowy Owl'],
+  ['saguaro', 'Carnegiea gigantea', 'Saguaro'],
+  ['squirrel', 'Sciurus carolinensis', 'Eastern Gray Squirrel'],
+  ['deer', 'Odocoileus hemionus columbianus', 'Columbian Black-tailed Deer'],
+  ['bumblebee', 'Bombus vosnesenskii', 'Yellow-faced Bumble Bee'],
+  ['honeybee', 'Apis mellifera', 'Western Honey Bee'],
+  ['paintedlady', 'Vanessa cardui', 'Painted Lady'],
+  ['swallowtail', 'Papilio rutulus', 'Western Tiger Swallowtail'],
+  ['hoverfly', 'Toxomerus marginatus', 'Hoverfly'],
+];
+
+const UA = { 'User-Agent': 'FieldProofDemo/1.0 (Cosmo Hacks 2026 student demo)' };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// First-result photos are not always the subject (e.g. a flamingo holding a monarch).
+// These observation IDs were visually verified so their first photo is the taxon.
+const PICK_OBS = { monarch: 46927508, frog: 128900144, fern: 56186918, woodpecker: 15404736, saguaro: 4555283 };
+
+async function searchTaxon(sci, common) {
+  for (const name of [sci, common]) {
+    const u = new URL('https://api.inaturalist.org/v1/observations');
+    u.searchParams.set('taxon_name', name);
+    u.searchParams.set('photos', 'true');
+    u.searchParams.set('quality_grade', 'research');
+    u.searchParams.set('per_page', '8');
+    u.searchParams.set('order_by', 'votes');
+    const res = await fetch(u, { headers: UA });
+    if (!res.ok) throw new Error(`iNaturalist API ${res.status} for ${name}`);
+    const json = await res.json();
+    const photos = (json.results || []).flatMap((o) =>
+      (o.photos || []).map((p) => ({ ...p, obsId: o.id, obsUri: o.uri })));
+    if (photos.length) return photos;
+  }
+  return [];
+}
+
+async function fetchLarge(photo) {
+  const url = String(photo.url).replace('/square.', '/large.').replace('/medium.', '/large.');
+  const res = await fetch(url, { headers: UA });
+  if (!res.ok) throw new Error(`photo download ${res.status}`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+fs.mkdirSync('public/seed/base', { recursive: true });
+const rows = [];
+for (const [key, sci, common] of TAXA) {
+  const photos = await searchTaxon(sci, common).catch((e) => { console.log(`api fail ${key}: ${e.message}`); return []; });
+  let done = false;
+  const pickObs = PICK_OBS[key];
+  const ordered = pickObs ? [...photos.filter((p) => p.obsId === pickObs), ...photos.filter((p) => p.obsId !== pickObs)] : photos;
+  for (const photo of ordered) {
+    try {
+      const buf = await fetchLarge(photo);
+      const meta = await sharp(buf).metadata();
+      if (!meta.width || meta.width < 500 || !meta.height || meta.height < 350) continue;
+      await sharp(buf).rotate().resize({ width: 1100, withoutEnlargement: true }).jpeg({ quality: 88 }).toFile(`public/seed/base/${key}.jpg`);
+      rows.push(`| ${key} | ${common} | ${photo.attribution || 'iNaturalist contributor'} | ${photo.license_code || 'see source'} | [observation ${photo.obsId}](${photo.obsUri}) |`);
+      console.log(`ok ${key}: ${meta.width}x${meta.height} by ${photo.attribution}`);
+      done = true;
+      break;
+    } catch { /* try next photo */ }
+  }
+  if (!done) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="750"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fb069"/><stop offset="1" stop-color="#2d6a4f"/></linearGradient></defs><rect width="1000" height="750" fill="url(#g)"/><text x="500" y="385" font-family="sans-serif" font-size="44" fill="#ffffff" text-anchor="middle">${common}</text></svg>`;
+    await sharp(Buffer.from(svg)).jpeg({ quality: 85 }).toFile(`public/seed/base/${key}.jpg`);
+    rows.push(`| ${key} | ${common} | Generated demo placeholder (no iNaturalist photo found) | — | — |`);
+    console.log(`placeholder ${key}`);
+  }
+  await sleep(350);
+}
+fs.writeFileSync('public/seed/base/ATTRIBUTIONS.md',
+  `# Demo base photo attributions\n\nGenerated by scripts/fetch-base-photos.mjs from iNaturalist research-grade observations. Cropped derivatives are in public/seed/obs/. Original Pexels base photos were lost and replaced.\n\n| Key | Taxon | Attribution | License | Source |\n|---|---|---|---|---|\n${rows.join('\n')}\n`);
+console.log('wrote public/seed/base/ATTRIBUTIONS.md');
