@@ -63,7 +63,7 @@ so a club's second survey is better than its first.
   Recharts, MapLibre GL (maps)
 - **Backend:** Vercel Functions (`api/*.js`) — observations, validation engine, reviews,
   reports, rules, users, audit
-- **Database/auth:** Supabase (Postgres + Auth + Realtime), Google sign-in optional
+- **Database/auth:** MySQL (`mysql2`) in temporary local mode behind a Supabase-compatible shim; Supabase (Postgres + Auth + Realtime) is the submitted configuration — see the note under Environment variables
 
 ## Run it locally
 
@@ -81,9 +81,17 @@ database, call (in order): `/api/seed?step=base`, `?step=ingest`, `?step=reviews
 
 | Variable | Where | Required |
 |---|---|---|
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Browser | Yes |
-| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Server only (never commit) | Yes for `/api` |
-| `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_AUTH_PROXY` | Browser | Optional (Google sign-in) |
+| `MYSQL_HOST/PORT/USER/PASSWORD/DATABASE`, `AUTH_SECRET` | Server (temporary MySQL mode) | Yes, locally |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` | Browser (Supabase mode) | When Supabase is restored |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Server only (never commit) | When Supabase is restored |
+| `VITE_GOOGLE_CLIENT_ID`, `VITE_GOOGLE_AUTH_PROXY` | Browser | Optional (Google sign-in, Supabase mode) |
+
+> **Temporary MySQL mode (local exploration):** the app currently runs on MySQL behind a
+> Supabase-compatible shim (`api/db-client.js`, `src/lib/supabase.ts`) — same REST API,
+> email/password auth from MySQL, polling instead of realtime, Google sign-in disabled.
+> Run `npm run mysql:init`, then seed via `/api/seed?step=base|ingest|reviews|rules`.
+> Restoring Supabase later = revert those two files (see commit `a46dfc5`) and set the
+> Supabase env vars above. MySQL mode is for local dev; Vercel deploys need a reachable MySQL host.
 
 ## Demo accounts
 
